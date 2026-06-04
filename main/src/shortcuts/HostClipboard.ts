@@ -33,35 +33,53 @@ export class HostClipboard {
       return await this.pollPromise;
     }
 
-    let textBefore = clipboard.readText();
-    if (isPoeItem(textBefore)) {
-      textBefore = "";
-      clipboard.writeText("");
-    }
+    const originalText = clipboard.readText();
+    const restoreText = isPoeItem(originalText) ? "" : originalText;
+
+    // NOTE: We intentionally do NOT clear the clipboard here.
+    // On XWayland, clipboard.writeText("") claims ownership, and the
+    // async X11→Wayland proxy can leave our claim "stuck" — preventing
+    // the game from claiming it back with the new item. Instead, we
+    // track the original text and only accept a PoE item that differs
+    // from it (or has been stable long enough for same-item re-checks).
 
     this.pollPromise = new Promise((resolve, reject) => {
       const poll = () => {
         const textAfter = clipboard.readText();
 
         if (isPoeItem(textAfter)) {
-          if (this.shouldRestore) {
-            clipboard.writeText(textBefore);
+          // Accept immediately if the item is different from what we
+          // started with. For same-item re-checks, wait briefly so the
+          // game has time to re-copy and we don't misread stale cache.
+          if (textAfter !== originalText || this.elapsed >= 144) {
+            if (this.shouldRestore) {
+              clipboard.writeText(restoreText);
+            }
+            this.pollPromise = undefined;
+            resolve(textAfter);
+          } else {
+            this.elapsed += POLL_DELAY;
+            if (this.elapsed < POLL_LIMIT) {
+              setTimeout(poll, POLL_DELAY);
+            } else {
+              if (this.shouldRestore) {
+                clipboard.writeText(restoreText);
+              }
+              this.pollPromise = undefined;
+              this.logger.write("warn [ClipboardPoller] No item text found.");
+              reject(new Error("Reading clipboard timed out"));
+            }
           }
-          this.pollPromise = undefined;
-          resolve(textAfter);
         } else {
           this.elapsed += POLL_DELAY;
           if (this.elapsed < POLL_LIMIT) {
             setTimeout(poll, POLL_DELAY);
           } else {
             if (this.shouldRestore) {
-              clipboard.writeText(textBefore);
+              clipboard.writeText(restoreText);
             }
             this.pollPromise = undefined;
-
-            if (!isPoeItem(textAfter)) {
-              this.logger.write("warn [ClipboardPoller] No item text found.");
-            }
+            this.logger.write("warn [ClipboardPoller] No item text found.");
             reject(new Error("Reading clipboard timed out"));
           }
         }

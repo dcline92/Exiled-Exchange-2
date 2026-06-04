@@ -305,6 +305,8 @@ export default defineComponent({
 
     MainProcess.onEvent("MAIN->CLIENT::item-text", (e) => {
       if (e.target !== "price-check") return;
+      // Defensive: prevent showing stale results if clipboard race occurs
+      item.value = null;
       performance.mark("price-check-event");
 
       if (Host.isElectron && !e.focusOverlay) {
